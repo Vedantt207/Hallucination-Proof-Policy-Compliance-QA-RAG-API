@@ -9,7 +9,7 @@ The system retrieves relevant PDF chunks with ChromaDB, reranks them with a cros
 
 ## Why This Project
 
-Naive vector search can retrieve loosely related text and pass it to an LLM. This project adds a cross-encoder relevance gate so unrelated questions are refused instead of answered from weak or absent evidence.
+Naive vector search can retrieve loosely related text and pass it to an LLM. This project adds a cross-encoder relevance gate so unrelated questions are refused before any LLM call. In the benchmark below, this saves calls and off-topic latency; the refusal rate matches the naive baseline.
 
 ## Architecture
 
@@ -26,7 +26,7 @@ ChromaDB persistent vector collection
 Vector retrieval (10 candidates for gated mode, 3 for naive mode)
     |
     v
-Cross-encoder reranking
+Cross-encoder reranking (gated mode only)
     |
     +-- Relevance score < 0.0 --> refuse immediately (no LLM call)
     |
@@ -45,14 +45,13 @@ Cross-encoder reranking
 | `api.py` | Exposes the QA system through a FastAPI service |
 | `eval.py` | Benchmarks naive vector RAG against gated reranking RAG |
 | `docs/` | Source policy PDFs |
-| `chroma_db/` | Persisted ChromaDB index |
+| `chroma_db/` | ChromaDB index, created locally by `ingest.py` |
 
 ## Requirements
 
 - Windows with Python 3.11
 - Groq API key
 - Internet access for the Groq API
-- The included `venv/` environment or a separately provisioned Python environment
 
 Python dependencies are listed in `requirements.txt`:
 
@@ -69,7 +68,9 @@ Python dependencies are listed in `requirements.txt`:
 From the project directory:
 
 ```powershell
+python -m venv venv
 .\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 ```
 Create `.env` in the project directory:
 
@@ -140,33 +141,28 @@ The benchmark contains:
 - 10 in-scope questions: 5 from RBI KYC and 5 from the DPDP Act
 - 10 deliberately out-of-scope questions covering unrelated laws and topics
 
-Each system is scored on in-scope answer accuracy, out-of-scope refusal rate, and median latency.
+Each system is scored on in-scope pass rate (not refused, and at least one citation from the expected PDF; answer text is not checked), out-of-scope refusal rate, and median latency.
 
-### Terminal Results
+### Results
 
-Measured results from the project benchmark:
-
-| System | In-Scope Accuracy | Out-of-Scope Refusal | LLM Calls Saved | Median In-Scope Latency | Median Out-of-Scope Latency |
+| System | In-Scope Pass Rate | Out-of-Scope Refusal | LLM Calls Saved (Out-of-Scope) | Median In-Scope Latency | Median Out-of-Scope Latency |
 |---|---:|---:|---:|---:|---:|
-| Naive RAG (Vector Only) | 80.0% | 100.0% | 0.0% | 1238.2 ms | 895.0 ms |
-| Gated RAG (Rerank + Gate) | 80.0% | 100.0% | 100.0% | 1285.8 ms | 483.6 ms |
+| Naive RAG (Vector Only) | 80.0% | 100.0% | 0.0% | 1063.5 ms | 779.7 ms |
+| Gated RAG (Rerank + Gate) | 80.0% | 100.0% | 100.0% | 1181.6 ms | 369.3 ms |
 
 Key findings:
 
-- Both configurations answered 8 of 10 in-scope questions correctly.
-- Both refused all 10 out-of-scope questions.
-- The gated system blocked all out-of-scope questions before calling the LLM.
-- Gated out-of-scope requests were faster by median latency because they did not wait for an LLM response.
-- The naive system still refused many unrelated questions, but only after the LLM processed them.
+- Both configurations passed 8 of 10 in-scope questions and refused all 10 out-of-scope questions.
+- The gate blocked all 10 out-of-scope questions before the LLM call, cutting their median latency by 52.6%.
+- Median in-scope latency was about 11% higher with reranking.
 
 ## Known Evaluation Limitations
 
-- The benchmark uses a fixed threshold of `0.0` and a single reranker model.
-- In-scope misses occurred for an OVD question and a Significant Data Fiduciary obligations question.
-- Refusal quality is measured across 10 fixed examples, not a full policy corpus test suite.
-- Groq rate limits can affect latency and retry behavior.
-- Results can change as source PDFs or the reranker model change.
+- The in-scope score does not verify that answers are correct.
+- The threshold is fixed at `0.0` and was tested with a single reranker model.
+- The test set is 20 questions, and the out-of-scope ones are clearly unrelated to the documents.
+- Latency depends on the network and Groq rate limits.
 
 ## Safety and Scope
 
-This is a document-grounded QA prototype, not legal advice. Answers are generated only from the indexed PDFs, and the system should refuse questions outside the indexed material.
+This is a document-grounded QA prototype, not legal advice. The LLM is instructed to answer only from the indexed PDFs, and the system should refuse questions outside the indexed material.
