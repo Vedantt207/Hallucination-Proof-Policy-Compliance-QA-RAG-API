@@ -1,0 +1,10 @@
+# Secrets
+.env
+
+# Python environment & cache
+venv/
+__pycache__/
+*.pyc
+
+# Auto-generated local vector database
+chroma_db/

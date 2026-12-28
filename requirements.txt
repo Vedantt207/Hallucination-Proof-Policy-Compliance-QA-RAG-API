@@ -1,0 +1,7 @@
+chromadb
+fastembed
+pymupdf
+fastapi
+uvicorn
+httpx
+python-dotenv
